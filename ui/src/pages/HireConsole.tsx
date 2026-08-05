@@ -132,7 +132,10 @@ export default function HireConsole() {
   /** Read the terminal chain event for a requestId, if any. */
   async function readReceipt(reqId: `0x${string}`): Promise<Receipt | null> {
     if (!publicClient) return null;
-    const fromBlock = 0n;
+    // full-history scans time out on this RPC — 100k blocks back covers days
+    // on an on-demand chain (blocks are only produced when txs happen)
+    const latest = await publicClient.getBlockNumber();
+    const fromBlock = latest > 100_000n ? latest - 100_000n : 0n;
     const [settled, refunded, dishonored] = await Promise.all([
       publicClient.getLogs({ address: ESCROW_ADDRESS, event: ESCROW_ABI.find((e) => e.name === 'Settled')!, args: { requestId: reqId }, fromBlock }),
       publicClient.getLogs({ address: ESCROW_ADDRESS, event: ESCROW_ABI.find((e) => e.name === 'Refunded')!, args: { requestId: reqId }, fromBlock }),

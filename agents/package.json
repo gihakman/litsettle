@@ -10,13 +10,19 @@
     "daemon:provider": "tsx daemons/provider-daemon.ts",
     "daemon:evaluator": "tsx daemons/evaluator-daemon.ts",
     "daemon:escrow": "tsx daemons/escrow-daemon.ts",
+    "daemon:litvm-provider": "tsx litvm/provider-daemon.ts",
+    "daemon:litvm-evaluator": "tsx litvm/evaluator-daemon.ts",
+    "sim:litvm-hire": "tsx litvm/hire-sim.ts",
     "sim:hire": "tsx daemons/hire-sim.ts",
     "test": "node --import tsx --test reputation-indexer/store.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@unicitylabs/sphere-sdk": "0.13.0",
+    "canonicalize": "^3.0.0",
     "litsettle-sdk": "file:../litsettle-sdk",
+    "nostr-tools": "^2.24.1",
+    "viem": "^2.22.0",
     "ws": "^8.18.1"
   },
   "devDependencies": {
