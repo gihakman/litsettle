@@ -10,3 +10,6 @@ wrangler.toml.dev
 agents/agent-wallets/
 .claude/
 spike/spike-wallets/
+contracts/out/
+contracts/cache/
+contracts/broadcast/
