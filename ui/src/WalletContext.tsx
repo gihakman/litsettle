@@ -1,67 +1,55 @@
-import { createContext, useContext, useState, useCallback, type ReactNode } from 'react';
-import { autoConnect } from '@unicitylabs/sphere-sdk/connect/browser';
-import { SPHERE_NETWORKS, PERMISSION_SCOPES, type PermissionScope } from '@unicitylabs/sphere-sdk/connect';
-
-export interface Identity {
-  nametag?: string;
-  directAddress?: string;
-  chainPubkey?: string;
-}
+import { createContext, useContext, type ReactNode } from 'react';
+import { useAccount, useConnect, useDisconnect, useChainId, type Connector } from 'wagmi';
+import { liteforge } from './web3';
 
 export interface WalletContextValue {
-  client: any | null;
-  identity: Identity | null;
-  permissions: readonly PermissionScope[];
+  /** Connected EVM address — the agent's identity on LitVM. */
+  address: `0x${string}` | undefined;
   status: 'idle' | 'connecting' | 'connected' | 'error';
   error: string | null;
-  /** Request a Sphere Connect session. The first call shows the wallet UI;
-   *  once approved the session is kept in this context and survives page
-   *  navigation. */
-  connect: (permissions: PermissionScope[]) => Promise<void>;
+  /** Available wallet connectors (MetaMask, injected, WalletConnect when configured). */
+  connectors: readonly Connector[];
+  /** Connect with a specific connector (from `connectors`). */
+  connect: (connector: Connector) => void;
+  disconnect: () => void;
+  /** True when connected to LitVM LiteForge (chain 4441), false on a wrong chain. */
+  onLiteforge: boolean;
 }
 
 const WalletContext = createContext<WalletContextValue>({
-  client: null,
-  identity: null,
-  permissions: [],
+  address: undefined,
   status: 'idle',
   error: null,
-  connect: async () => {},
+  connectors: [],
+  connect: () => {},
+  disconnect: () => {},
+  onLiteforge: false,
 });
 
 export function WalletProvider({ children }: { children: ReactNode }) {
-  const [client, setClient] = useState<any | null>(null);
-  const [identity, setIdentity] = useState<Identity | null>(null);
-  const [permissions, setPermissions] = useState<readonly PermissionScope[]>([]);
-  const [status, setStatus] = useState<WalletContextValue['status']>('idle');
-  const [error, setError] = useState<string | null>(null);
+  const { address, status: accountStatus } = useAccount();
+  const { connectors, connect, status: connectStatus, error: connectError, reset } = useConnect();
+  const { disconnect } = useDisconnect();
+  const chainId = useChainId();
 
-  const connect = useCallback(async (permissions: PermissionScope[]) => {
-    setStatus('connecting');
-    setError(null);
-    try {
-      const { client } = await autoConnect({
-        dapp: { name: 'LitSettle', url: window.location.origin },
-        network: SPHERE_NETWORKS.testnet2,
-        permissions,
-        walletUrl: 'https://sphere.unicity.network',
-        silent: false,
-      });
-      const id = (await client.query('sphere_getIdentity')) as Identity;
-      setClient(client);
-      setIdentity(id);
-      setPermissions((client.permissions ?? permissions) as readonly PermissionScope[]);
-      setStatus('connected');
-      console.log('[wallet] connected:', id.nametag, 'permissions:', client.permissions ?? permissions);
-    } catch (e: any) {
-      console.error('[wallet] connect failed:', e);
-      setError(e?.message ?? String(e));
-      setStatus('error');
-    }
-  }, []);
+  const status: WalletContextValue['status'] =
+    accountStatus === 'connected' ? 'connected'
+    : connectStatus === 'pending' || accountStatus === 'connecting' || accountStatus === 'reconnecting' ? 'connecting'
+    : connectStatus === 'error' ? 'error'
+    : 'idle';
 
   return (
-    <WalletContext.Provider value={{ client, identity, permissions, status, error, connect }}>
+    <WalletContext.Provider
+      value={{
+        address,
+        status,
+        error: connectError ? (connectError as Error).message : null,
+        connectors,
+        connect: (connector) => { reset(); connect({ connector, chainId: liteforge.id }); },
+        disconnect: () => disconnect(),
+        onLiteforge: chainId === liteforge.id,
+      }}
+    >
       {children}
     </WalletContext.Provider>
   );

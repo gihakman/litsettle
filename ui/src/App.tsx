@@ -8,7 +8,6 @@ import AgentDetail from './pages/AgentDetail';
 import ConnectWallet from './pages/ConnectWallet';
 import Hire from './pages/Hire';
 
-// Lazy: pulls the sphere-sdk (~0.5 MB gzip) only when the deploy page is opened
 const Deploy = lazy(() => import('./pages/Deploy'));
 import SocialLinks from './components/SocialLinks';
 import Logo from './components/Logo';

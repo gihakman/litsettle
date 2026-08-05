@@ -1,14 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { PageHead } from '../components/ui';
-import { JOBS, DAEMONS, UCT_COIN_ID, buildWorkOrder, type JobOption, type ProviderTarget } from '../ussp';
-import { searchAgents } from '../api';
-import { loadMyAgents, NAMETAG_RE } from '../lib/deployAgent';
+import { JOBS, DAEMONS, type JobOption } from '../ussp';
 import { useWallet } from '../WalletContext';
-import { PERMISSION_SCOPES } from '@unicitylabs/sphere-sdk/connect';
+import { explorerAddress } from '../web3';
 
 type Stage = 'idle' | 'connecting' | 'ready' | 'locking' | 'ordering' | 'tracking' | 'done' | 'error';
-type ProviderMode = 'daemon' | 'custom';
 
 /** In-flight hire survives a page refresh: requestId is kept here and the
  *  tracker resumes from the indexer (no wallet connection needed to watch). */
@@ -22,12 +19,9 @@ interface HireRecord {
   requestId: string;
   jobType: string;
   priceUct: string;
-  clientNametag?: string;
-  /** Provider the order was directed at (absent on legacy records = rail daemon). */
+  clientAddress?: string;
   providerNametag?: string;
   createdAt: number; // ms epoch
-  /** Cached provider ussp/job_output result once the DM has been seen —
-   *  lets the panel render the output without a wallet connection. */
   output?: unknown;
 }
 
@@ -53,6 +47,8 @@ function relTime(ms: number): string {
   return `${Math.floor(h / 24)}d ago`;
 }
 
+const shortAddr = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+
 /** Hire status → theme color: green when settled, signal teal while moving,
  *  rose for the negative indexed outcomes, grey when nothing landed. */
 function statusColor(s: string): string {
@@ -63,38 +59,18 @@ function statusColor(s: string): string {
 }
 
 export default function HireConsole() {
-  const { client, identity, permissions: granted, connect, status: walletStatus } = useWallet();
-  const [searchParams] = useSearchParams();
+  const { address, status: walletStatus, error: walletError, connectors, connect } = useWallet();
   const [job, setJob] = useState<JobOption>(JOBS[0]);
   const [input, setInput] = useState('');
-  const [stage, setStage] = useState<Stage>(identity ? 'ready' : 'idle');
+  const [stage, setStage] = useState<Stage>(address ? 'ready' : 'idle');
   const [error, setError] = useState<string | null>(null);
-  const [requestId, setRequestId] = useState<string | null>(null);
-  const [receipt, setReceipt] = useState<any>(null);
   const [hires, setHires] = useState<HireRecord[]>([]);
   const [facts, setFacts] = useState<any[]>([]);
-  const [outputs, setOutputs] = useState<Record<string, any>>({});
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  // ── provider selection: live rail daemon, or any on-chain agent by name ──
-  const prefilledProvider = useMemo(() => {
-    const p = (searchParams.get('provider') ?? '').trim().replace(/^@/, '').toLowerCase();
-    return p && p !== DAEMONS.provider.nametag && NAMETAG_RE.test(p) ? p : '';
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const [providerMode, setProviderMode] = useState<ProviderMode>(prefilledProvider ? 'custom' : 'daemon');
-  const [customNametag, setCustomNametag] = useState(prefilledProvider);
-  const [resolved, setResolved] = useState<ProviderTarget | null>(null);
-  const [resolving, setResolving] = useState(false);
-  const [resolveError, setResolveError] = useState<string | null>(null);
-  const [ackShell, setAckShell] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const myAgents = useMemo(loadMyAgents, []);
 
   useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
 
-  // restore hire history (migrating the legacy single-hire entry) and resume
-  // tracking the newest in-flight hire after refresh
+  // restore hire history (migrating the legacy single-hire entry)
   useEffect(() => {
     const list = loadHires();
     try {
@@ -109,12 +85,6 @@ export default function HireConsole() {
       }
     } catch { /* corrupted legacy entry — drop it */ }
     setHires(list);
-    const active = list.find((h) => Date.now() - h.createdAt < HIRE_STORAGE_MAX_AGE_MS);
-    if (active) {
-      setRequestId(active.requestId);
-      void resumeTracking(active.requestId);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // indexer facts hydrate per-hire status in the "my hires" panel
@@ -125,48 +95,12 @@ export default function HireConsole() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** Resolve a nametag to its chain pubkey. Wallet resolution is authoritative
-   *  (any registered nametag on-chain); the local deploy registry and the
-   *  market index cover the cases where the wallet scope isn't granted. */
-  async function resolveProvider(nametag: string): Promise<ProviderTarget | null> {
-    if (client) {
-      try {
-        const info = (await client.query('sphere_resolve', { identifier: `@${nametag}` })) as any;
-        if (info?.chainPubkey) return { nametag, pubkey: info.chainPubkey };
-      } catch { /* scope not granted or unresolvable — try other sources */ }
-    }
-    const mine = loadMyAgents().find((a) => a.nametag === nametag);
-    if (mine?.chainPubkey) return { nametag, pubkey: mine.chainPubkey };
-    try {
-      const hits = await searchAgents(nametag, 10);
-      const hit = hits.find((a) => a.nametag.toLowerCase() === nametag);
-      if (hit?.pubkey) return { nametag, pubkey: hit.pubkey };
-    } catch { /* market unreachable */ }
-    return null;
-  }
-
-  // debounced on-chain resolution for the custom provider field
+  // mirror wallet connection status into the local stage (idle → ready → error)
   useEffect(() => {
-    if (providerMode !== 'custom') return;
-    const n = customNametag.trim().replace(/^@/, '').toLowerCase();
-    setResolved(null);
-    setResolveError(null);
-    if (!NAMETAG_RE.test(n)) return;
-    let cancelled = false;
-    setResolving(true);
-    const t = setTimeout(async () => {
-      const hit = await resolveProvider(n);
-      if (cancelled) return;
-      setResolving(false);
-      setResolved(hit);
-      setResolveError(hit ? null : `no on-chain identity found for @${n} — check the spelling, or deploy it from the deploy page first`);
-    }, 400);
-    return () => { cancelled = true; clearTimeout(t); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [providerMode, customNametag, client]);
-
-  // a changed job or provider invalidates a pending spend confirmation
-  useEffect(() => { setConfirming(false); }, [job, providerMode, resolved]);
+    if (walletStatus === 'connected' && address) setStage('ready');
+    else if (walletStatus === 'error' && !address) setStage('error');
+    else if (walletStatus === 'idle' && !address) setStage('idle');
+  }, [walletStatus, address]);
 
   async function fetchFacts(): Promise<any[] | null> {
     try {
@@ -180,170 +114,8 @@ export default function HireConsole() {
     }
   }
 
-  /** Pull ussp/job_output DMs from the provider conversation and cache them
-   *  onto the stored hire records. Requires the dm:read scope. Only the rail
-   *  daemon's conversation is read — custom providers have no worker to reply. */
-  async function fetchOutputs(c: any) {
-    if (!c) return;
-    try {
-      const convs = (await c.query('sphere_getConversations')) as any[];
-      const conv = (convs ?? []).find((x) => x?.peerNametag === DAEMONS.provider.nametag);
-      if (!conv?.peerPubkey) return;
-      const page = (await c.query('sphere_getMessages', { peerPubkey: conv.peerPubkey, limit: 200 })) as any;
-      const found: Record<string, any> = {};
-      for (const m of page?.messages ?? []) {
-        try {
-          const p = JSON.parse(m.content);
-          if (p?.kind === 'ussp/job_output' && p.data?.requestId) found[p.data.requestId] = p.data;
-        } catch { /* not a protocol message */ }
-      }
-      if (!Object.keys(found).length) return;
-      setOutputs((prev) => ({ ...prev, ...found }));
-      setHires((prev) => {
-        const next = prev.map((h) => (found[h.requestId] && h.output === undefined ? { ...h, output: found[h.requestId].output } : h));
-        saveHires(next);
-        return next;
-      });
-    } catch (e) {
-      console.log('[hire] output fetch failed (dm:read granted?):', e);
-    }
-  }
-
-  // mirror wallet connection status into the local stage (idle → ready → error)
-  useEffect(() => {
-    if (walletStatus === 'connected' && identity) {
-      setStage('ready');
-      void fetchOutputs(client);
-    } else if (walletStatus === 'error' && !identity) {
-      setStage('error');
-    } else if (walletStatus === 'idle' && !identity) {
-      setStage('idle');
-    }
-  }, [walletStatus, identity, client]);
-
-  async function doConnect() {
-    setStage('connecting');
-    setError(null);
-    try {
-      await connect([
-        PERMISSION_SCOPES.IDENTITY_READ,
-        PERMISSION_SCOPES.TRANSFER_REQUEST,
-        PERMISSION_SCOPES.DM_REQUEST,
-        PERMISSION_SCOPES.DM_READ,
-        PERMISSION_SCOPES.RESOLVE_PEER,
-      ]);
-      // success is handled by the useEffect above
-    } catch (e: any) {
-      setError(e?.message ?? String(e));
-      setStage('error');
-    }
-  }
-
-  function parseInput(kind: JobOption['inputKind']): unknown {
-    if (kind === 'lines') return input.split('\n').map((s) => s.trim()).filter(Boolean);
-    return input;
-  }
-
-  function startTracking(reqId: string) {
-    pollRef.current = setInterval(async () => {
-      const list = await fetchFacts();
-      const found = (list ?? []).find((f: any) => f.requestId === reqId);
-      if (found) {
-        setReceipt(found);
-        setStage('done');
-        void fetchOutputs(client);
-        if (pollRef.current) clearInterval(pollRef.current);
-      }
-    }, 5000);
-  }
-
-  /** Resume after refresh: check once whether the receipt already landed
-   *  (→ done view), otherwise go back to live polling. */
-  async function resumeTracking(reqId: string) {
-    const list = await fetchFacts();
-    const found = (list ?? []).find((f: any) => f.requestId === reqId);
-    if (found) {
-      setReceipt(found);
-      setStage('done');
-      void fetchOutputs(client);
-      return;
-    }
-    setStage('tracking');
-    startTracking(reqId);
-  }
-
-  function resetHire() {
-    setReceipt(null);
-    setRequestId(null);
-    setError(null);
-    setConfirming(false);
-    setStage(identity ? 'ready' : 'idle');
-  }
-
-  /** The provider this hire targets: the rail daemon, or the resolved custom
-   *  agent once the user acknowledged the no-worker risk. */
-  const providerTarget: ProviderTarget | undefined =
-    providerMode === 'custom' && resolved ? resolved : undefined;
-  const providerName = providerTarget?.nametag ?? DAEMONS.provider.nametag;
-
-  async function hire() {
-    if (!client || !identity?.nametag || !identity?.chainPubkey) return;
-    setError(null);
-    try {
-      const order = await buildWorkOrder({
-        job,
-        input: parseInput(job.inputKind),
-        clientNametag: identity.nametag,
-        clientPubkey: identity.chainPubkey,
-        provider: providerTarget,
-      });
-      setRequestId(order.requestId);
-      const rec: HireRecord = {
-        requestId: order.requestId,
-        jobType: job.name,
-        priceUct: job.priceUct,
-        clientNametag: identity.nametag,
-        providerNametag: providerName,
-        createdAt: Date.now(),
-      };
-      setHires((prev) => {
-        const next = [rec, ...prev.filter((h) => h.requestId !== rec.requestId)];
-        saveHires(next);
-        return next;
-      });
-
-      setStage('locking');
-      const lock = await client.intent('send', {
-        to: DAEMONS.escrow.nametag,
-        amount: order.amount,
-        coinId: UCT_COIN_ID,
-        memo: order.lockMemo,
-      });
-      if (!lock?.success && !lock?.deliveryPending) throw new Error(`lock failed: ${JSON.stringify(lock)}`);
-
-      setStage('ordering');
-      const dm = await client.intent('dm', { to: providerName, message: order.message });
-      if (!dm?.sent) throw new Error(`work order DM failed: ${JSON.stringify(dm)}`);
-
-      setStage('tracking');
-      startTracking(order.requestId);
-    } catch (e: any) {
-      setError(e?.message ?? String(e));
-      setStage('error');
-    }
-  }
-
-  const stages: Array<[string, Stage[]]> = [
-    ['payment locked in escrow', ['locking', 'ordering', 'tracking', 'done']],
-    ['work order sent to provider', ['ordering', 'tracking', 'done']],
-    ['job executed + re-verified', ['tracking', 'done']],
-    ['settled + receipt indexed', ['done']],
-  ];
-  const stageRank = (s: Stage) => ['idle', 'connecting', 'ready', 'locking', 'ordering', 'tracking', 'done'].indexOf(s);
-
   const midFlight = ['locking', 'ordering', 'tracking'].includes(stage);
-  const customReady = providerMode === 'custom' && resolved && ackShell;
-  const canReview = Boolean(input.trim()) && !midFlight && (providerMode === 'daemon' || Boolean(customReady));
+  const canReview = Boolean(input.trim()) && !midFlight;
 
   return (
     <>
@@ -358,58 +130,51 @@ export default function HireConsole() {
         desc="Lock a payment, broadcast a work order, and watch the rail carry it to settlement. Real zkLTC on LitVM LiteForge."
       />
 
-      {!identity && (
+      {!address && (
         <div className="panel panel-ticks" style={{ padding: 20, maxWidth: 480 }}>
           <p className="micro pixel-font" style={{ margin: '0 0 10px', fontSize: 17 }}>step 01 — wallet</p>
           <p style={{ color: 'var(--color-dim)', fontSize: 14, margin: '0 0 20px' }}>
-            Connect your EVM wallet — MetaMask, Rabby or WalletConnect. The dApp asks for
-            payment + message permissions only — keys never leave the wallet.
+            Connect your EVM wallet — MetaMask, Rabby or any injected wallet. Keys never
+            leave the wallet; the dApp only asks you to sign the escrow lock.
           </p>
-          <button className="btn btn-signal" onClick={doConnect} disabled={stage === 'connecting'}>
-            {stage === 'connecting' ? 'Connecting…' : 'Connect wallet'}
-          </button>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {connectors.map((c) => (
+              <button key={c.uid} className="btn btn-signal" onClick={() => connect(c)} disabled={walletStatus === 'connecting'}>
+                {walletStatus === 'connecting' ? 'Connecting…' : `Connect ${c.name}`}
+              </button>
+            ))}
+            {connectors.length === 0 && (
+              <p className="micro" style={{ color: 'var(--color-bad)', margin: 0 }}>
+                no injected wallet found — install MetaMask or Rabby first
+              </p>
+            )}
+          </div>
+          {(walletError || (stage === 'error' && error)) && (
+            <p className="micro" style={{ color: 'var(--color-bad)', margin: '12px 0 0' }}>{walletError ?? error}</p>
+          )}
         </div>
       )}
       </div>
 
-      {identity && stage !== 'done' && (
+      {address && (
         <>
           <div className="panel" style={{ padding: '12px 20px', marginBottom: 24, display: 'flex', gap: 12, alignItems: 'center', maxWidth: 560 }}>
             <span style={{ width: 7, height: 7, background: 'var(--color-ok)' }} />
-            <span className="micro" style={{ color: 'var(--color-ok)' }}>{identity.nametag}</span>
+            <span className="micro" style={{ color: 'var(--color-ok)' }}>{shortAddr(address)}</span>
             <span className="micro">connected · liteforge</span>
-            <span className="micro" style={{ color: 'var(--color-dim)', marginLeft: 'auto' }}>
-              scopes: {granted.length ? granted.join(' ') : '—'}
-            </span>
+            <a href={explorerAddress(address)} target="_blank" rel="noopener noreferrer" className="micro" style={{ color: 'var(--color-dim)', marginLeft: 'auto' }}>
+              explorer ↗
+            </a>
           </div>
-
-          {!granted.includes('transfer:request') && (
-            <div className="panel" style={{ padding: '12px 20px', marginBottom: 24, maxWidth: 560, borderColor: 'var(--color-bad)' }}>
-              <p style={{ color: 'var(--color-bad)', fontSize: 13.5, margin: '0 0 6px' }}>
-                Wallet did not grant <strong>transfer:request</strong> — payments will be denied.
-              </p>
-              <p style={{ color: 'var(--color-dim)', fontSize: 13, margin: 0 }}>
-                In the wallet, remove this app from connected apps, reload this page,
-                and reconnect — approving <em>all</em> requested permissions including transfers.
-              </p>
-            </div>
-          )}
 
           {/* operate layout: configuration on the left, live order rail pinned
               on the right so the spend summary and tracker stay in view */}
           <div style={{ display: 'flex', gap: 28, flexWrap: 'wrap', alignItems: 'flex-start' }}>
             <div style={{ flex: '1 1 440px', minWidth: 0 }}>
 
-              <p className="micro micro-signal pixel-font" style={{ margin: '0 0 12px', fontSize: 17 }}>step 02 — choose the provider</p>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: providerMode === 'custom' ? 12 : 24 }}>
-                <button
-                  onClick={() => setProviderMode('daemon')}
-                  className="panel panel-hover"
-                  style={{
-                    padding: 16, textAlign: 'left', cursor: 'pointer', font: 'inherit', color: 'inherit',
-                    borderColor: providerMode === 'daemon' ? 'var(--color-signal)' : undefined,
-                  }}
-                >
+              <p className="micro micro-signal pixel-font" style={{ margin: '0 0 12px', fontSize: 17 }}>step 02 — the provider</p>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 24 }}>
+                <div className="panel" style={{ padding: 16, borderColor: 'var(--color-signal)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, gap: 8 }}>
                     <span style={{ fontFamily: 'var(--font-mono)', fontSize: 14, fontWeight: 600 }}>live rail daemon</span>
                     <span className="chip chip-ok">recommended</span>
@@ -418,81 +183,8 @@ export default function HireConsole() {
                     <span className="num">@{DAEMONS.provider.nametag}</span> — executes your job
                     immediately; settlement tracked live below.
                   </p>
-                </button>
-                <button
-                  onClick={() => setProviderMode('custom')}
-                  className="panel panel-hover"
-                  style={{
-                    padding: 16, textAlign: 'left', cursor: 'pointer', font: 'inherit', color: 'inherit',
-                    borderColor: providerMode === 'custom' ? 'var(--color-signal)' : undefined,
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, gap: 8 }}>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 14, fontWeight: 600 }}>agent by nametag</span>
-                    {myAgents.length > 0 && <span className="chip chip-signal">{myAgents.length} deployed here</span>}
-                  </div>
-                  <p style={{ color: 'var(--color-dim)', fontSize: 13, margin: 0, lineHeight: 1.55 }}>
-                    Direct the order at any on-chain agent — one you deployed, or someone else's.
-                  </p>
-                </button>
-              </div>
-
-              {providerMode === 'custom' && (
-                <div className="panel" style={{ padding: 16, marginBottom: 24 }}>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <span className="micro" style={{ color: 'var(--color-dim)' }}>@</span>
-                    <input
-                      className="rail-input"
-                      style={{ flex: 1, minWidth: 180 }}
-                      value={customNametag}
-                      onChange={(e) => { setCustomNametag(e.target.value.toLowerCase()); setAckShell(false); }}
-                      placeholder="agent_nametag"
-                    />
-                  </div>
-                  {myAgents.length > 0 && (
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
-                      <span className="micro" style={{ color: 'var(--color-faint)', alignSelf: 'center' }}>yours:</span>
-                      {myAgents.slice(0, 6).map((a) => (
-                        <button
-                          key={a.nametag}
-                          className="chip chip-signal"
-                          style={{ cursor: 'pointer', background: 'none', font: 'inherit' }}
-                          onClick={() => { setCustomNametag(a.nametag); setAckShell(false); }}
-                        >
-                          @{a.nametag}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <div style={{ marginTop: 10, minHeight: 18 }}>
-                    {resolving && <p className="micro" style={{ color: 'var(--color-dim)', margin: 0 }}>resolving on-chain…</p>}
-                    {!resolving && resolved && (
-                      <p className="micro" style={{ color: 'var(--color-ok)', margin: 0 }}>
-                        ✓ @{resolved.nametag} resolves on-chain · pubkey {resolved.pubkey.slice(0, 10)}… ·{' '}
-                        <Link to={`/leaderboard/${resolved.nametag}`} style={{ color: 'var(--color-signal)' }}>reputation</Link>
-                      </p>
-                    )}
-                    {!resolving && resolveError && (
-                      <p className="micro" style={{ color: 'var(--color-bad)', margin: 0 }}>{resolveError}</p>
-                    )}
-                  </div>
-                  {resolved && (
-                    <div style={{ marginTop: 12, paddingLeft: 12, borderLeft: '2px solid var(--color-bad)' }}>
-                      <p className="micro" style={{ color: 'var(--color-dim)', margin: 0, lineHeight: 1.6 }}>
-                        No hosted worker runs for @{resolved.nametag} yet: the order reaches its inbox and your
-                        lock goes to escrow, but unless a worker runs with this agent's keys the hire never settles
-                        and the lock is refunded only by operator review.
-                      </p>
-                      <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer', marginTop: 10 }}>
-                        <input type="checkbox" checked={ackShell} onChange={(e) => setAckShell(e.target.checked)} style={{ marginTop: 2 }} />
-                        <span className="micro" style={{ color: 'var(--color-text)', lineHeight: 1.5 }}>
-                          I understand — I'm testing my own worker or deliberately hiring a shell.
-                        </span>
-                      </label>
-                    </div>
-                  )}
                 </div>
-              )}
+              </div>
 
               <p className="micro micro-signal pixel-font" style={{ margin: '0 0 12px', fontSize: 17 }}>step 03 — choose the job</p>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 24 }}>
@@ -536,137 +228,38 @@ export default function HireConsole() {
               <p className="micro micro-signal pixel-font" style={{ margin: '0 0 12px', fontSize: 17 }}>step 05 — fire the rail</p>
               <div className="panel panel-ticks" style={{ padding: 20, marginBottom: 24 }}>
                 {([
-                  ['provider', `@${providerName}`],
+                  ['provider', `@${DAEMONS.provider.nametag}`],
                   ['evaluator', DAEMONS.evaluator.nametag],
-                  ['escrow', DAEMONS.escrow.nametag],
+                  ['escrow', 'LitSettleEscrow.sol'],
                   ['job', job.name],
                   ['price', `${job.priceUct} zkLTC`],
                 ] as Array<[string, string]>).map(([k, v]) => (
                   <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '7px 0', borderBottom: '1px solid var(--color-line)' }}>
                     <span className="micro">{k}</span>
-                    <span className="num" style={{ fontSize: 13, textAlign: 'right' }}>
-                      {v}
-                      {k === 'provider' && providerMode === 'custom' && (
-                        <span className="micro" style={{ color: 'var(--color-bad)', display: 'block' }}>identity shell — no worker</span>
-                      )}
-                    </span>
+                    <span className="num" style={{ fontSize: 13, textAlign: 'right' }}>{v}</span>
                   </div>
                 ))}
                 <div style={{ marginTop: 18 }}>
-                  {midFlight ? (
-                    <button className="btn btn-signal" disabled>
-                      {stage === 'locking' ? 'Confirm in wallet (1/2)…'
-                        : stage === 'ordering' ? 'Confirm in wallet (2/2)…'
-                        : 'Rail in motion…'}
-                    </button>
-                  ) : !confirming ? (
-                    <>
-                      <button className="btn btn-signal" onClick={() => setConfirming(true)} disabled={!canReview}>
-                        Review hire →
-                      </button>
-                      {providerMode === 'custom' && !customReady && (
-                        <p className="micro" style={{ margin: '10px 0 0', color: 'var(--color-dim)' }}>
-                          {resolved ? 'tick the acknowledgment above to enable hiring this agent'
-                            : 'enter a resolvable agent nametag above to continue'}
-                        </p>
-                      )}
-                    </>
-                  ) : (
-                    <div>
-                      <p style={{ fontSize: 13.5, margin: '0 0 8px', lineHeight: 1.6 }}>
-                        Lock <strong>{job.priceUct} zkLTC</strong> from <code>@{identity.nametag}</code> and send
-                        the order to <code>@{providerName}</code>.
-                      </p>
-                      <p className="micro" style={{ color: 'var(--color-dim)', margin: '0 0 14px', lineHeight: 1.6 }}>
-                        testnet zkLTC is valueless, but the escrow lock and the on-chain receipt are real —
-                        two wallet approvals follow: ① lock the payment → ② send the work order.
-                      </p>
-                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                        <button className="btn btn-signal" onClick={hire}>
-                          Confirm — lock {job.priceUct} zkLTC
-                        </button>
-                        <button className="btn btn-ghost" onClick={() => setConfirming(false)}>Back</button>
-                      </div>
-                    </div>
-                  )}
-                  {!confirming && !midFlight && (
-                    <p className="micro" style={{ margin: '12px 0 0' }}>
-                      keep this tab open — the rail tracks live and restores itself after a refresh
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {midFlight && (
-                <div className="panel" style={{ padding: 20, marginBottom: 24 }}>
-                  <p className="micro" style={{ margin: '0 0 16px' }}>rail tracker · {requestId?.slice(0, 16)}…</p>
-                  {stages.map(([label, activeStages], i) => {
-                    const active = activeStages.includes(stage);
-                    const current = stageRank(stage) === i + 3 || (stage === 'tracking' && i === 2);
-                    return (
-                      <div key={label} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 0', opacity: active ? 1 : 0.4 }}>
-                        <span style={{
-                          width: 10, height: 10,
-                          background: active ? 'var(--color-signal)' : 'var(--color-line)',
-                          boxShadow: current ? '0 0 10px var(--color-signal)' : 'none',
-                        }} />
-                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12.5 }}>{label}</span>
-                      </div>
-                    );
-                  })}
-                  <p className="micro" style={{ margin: '14px 0 0' }}>
-                    polling the indexer every 5s · LiteForge produces blocks on demand — your request stays alive
-                    and settles automatically the moment the lock confirms (refresh-safe: this tracker restores itself)
+                  <button className="btn btn-signal" disabled={!canReview} title="contract wiring lands with phase 5">
+                    Review hire →
+                  </button>
+                  <p className="micro" style={{ margin: '10px 0 0', color: 'var(--color-dim)' }}>
+                    the escrow contract is deployed and verified — the console's lock + order
+                    calls are being rewired from the old wallet to it (phase 5, next up).
                   </p>
                 </div>
-              )}
+              </div>
 
               {stage === 'error' && error && (
                 <div className="panel" style={{ padding: 20, borderColor: 'var(--color-bad)' }}>
                   <p className="micro" style={{ color: 'var(--color-bad)', margin: '0 0 10px' }}>hire failed</p>
                   <p style={{ color: 'var(--color-bad)', fontSize: 13.5, margin: '0 0 12px' }}>{error}</p>
-                  <button className="btn btn-ghost" onClick={() => setStage(identity ? 'ready' : 'idle')}>Try again</button>
+                  <button className="btn btn-ghost" onClick={() => setStage(address ? 'ready' : 'idle')}>Try again</button>
                 </div>
               )}
             </div>
           </div>
         </>
-      )}
-
-      {stage === 'done' && receipt && (
-        <div className="panel panel-ticks" style={{ padding: 24, maxWidth: 560 }}>
-          <p className="micro" style={{ color: 'var(--color-ok)', margin: '0 0 12px' }}>settled</p>
-          <h3 style={{ margin: '0 0 14px', fontSize: 20 }}>The rail carried it through.</h3>
-          <p style={{ color: 'var(--color-dim)', fontSize: 14, margin: '0 0 18px' }}>
-            Receipt <code>{receipt.receiptId?.slice(0, 18)}…</code> — {receipt.outcome},{' '}
-            provider <code>{receipt.provider}</code> paid. Your settlement is now part of the
-            public reputation index.
-          </p>
-          {requestId && (outputs[requestId]?.output ?? hires.find((h) => h.requestId === requestId)?.output) !== undefined && (
-            <details style={{ margin: '0 0 18px' }}>
-              <summary className="micro" style={{ cursor: 'pointer', color: 'var(--color-signal)' }}>job output</summary>
-              <pre style={{ margin: '8px 0 0', padding: 10, maxHeight: 220, overflow: 'auto', background: 'rgba(0,0,0,.35)', fontSize: 11.5 }}>
-                {(() => {
-                  const out = outputs[requestId]?.output ?? hires.find((h) => h.requestId === requestId)?.output;
-                  return typeof out === 'string' ? out : JSON.stringify(out, null, 2);
-                })()}
-              </pre>
-            </details>
-          )}
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-            <Link to="/feed" className="btn btn-signal">View in live feed →</Link>
-            <Link to="/leaderboard" className="btn btn-ghost">Leaderboard</Link>
-            <button className="btn btn-ghost" onClick={resetHire}>Hire another</button>
-          </div>
-        </div>
-      )}
-
-      {stage === 'error' && error && !identity && (
-        <div className="panel" style={{ padding: 20, maxWidth: 560, marginTop: 20 }}>
-          <p className="micro" style={{ color: 'var(--color-bad)', margin: '0 0 10px' }}>hire failed</p>
-          <p style={{ color: 'var(--color-bad)', fontSize: 13.5, margin: '0 0 12px' }}>{error}</p>
-          <button className="btn btn-ghost" onClick={() => setStage('idle')}>Try again</button>
-        </div>
       )}
 
       {hires.length > 0 && (
@@ -677,15 +270,13 @@ export default function HireConsole() {
               const fact = facts.find((f: any) => f.requestId === h.requestId);
               const status: string = fact?.outcome
                 ?? (Date.now() - h.createdAt < HIRE_STORAGE_MAX_AGE_MS ? 'on the rail' : 'no receipt');
-              const out = outputs[h.requestId]?.output ?? h.output;
               const color = statusColor(status);
-              const customProvider = h.providerNametag && h.providerNametag !== DAEMONS.provider.nametag;
               return (
                 <div key={h.requestId} style={{ padding: '12px 16px', borderBottom: '1px solid var(--color-line)' }}>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
                     <span style={{ width: 8, height: 8, alignSelf: 'center', flexShrink: 0, background: color, boxShadow: status === 'on the rail' ? `0 0 8px ${color}` : 'none' }} />
                     <span style={{ fontFamily: 'var(--font-mono)', fontSize: 13.5, fontWeight: 600 }}>{h.jobType}</span>
-                    {customProvider && (
+                    {h.providerNametag && (
                       <span className="micro" style={{ color: 'var(--color-dim)' }}>→ @{h.providerNametag}</span>
                     )}
                     <span className="num" style={{ marginLeft: 'auto', fontSize: 13 }}>{h.priceUct} zkLTC</span>
@@ -698,23 +289,10 @@ export default function HireConsole() {
                       <Link to="/feed" className="micro" style={{ color: 'var(--color-signal)' }}>receipt ↗</Link>
                     )}
                   </div>
-                  {out !== undefined && (
-                    <details style={{ marginTop: 8, paddingLeft: 18 }}>
-                      <summary className="micro" style={{ cursor: 'pointer', color: 'var(--color-signal)' }}>job output</summary>
-                      <pre style={{ margin: '8px 0 0', padding: 10, maxHeight: 220, overflow: 'auto', background: 'rgba(0,0,0,.35)', fontSize: 11.5 }}>
-                        {typeof out === 'string' ? out : JSON.stringify(out, null, 2)}
-                      </pre>
-                    </details>
-                  )}
                 </div>
               );
             })}
           </div>
-          {!identity && (
-            <p className="micro" style={{ color: 'var(--color-dim)', marginTop: 10 }}>
-              connect the wallet that hired to pull job outputs from your messages.
-            </p>
-          )}
         </div>
       )}
       </div>
