@@ -1,14 +1,26 @@
-// Browser-side LitSettle protocol helpers — mirror ussp-sdk hashing exactly
-// (JCS canonical JSON + SHA-256) so browser-computed IDs match the daemons.
+// Browser-side LitSettle protocol helpers — JCS canonical JSON + SHA-256,
+// so browser-computed IDs match what daemons and the indexer compute.
 import canonicalize from 'canonicalize';
+import { ESCROW_ADDRESS } from './web3';
 
-export const UCT_COIN_ID = 'f581d30f593e4b369d684a4563b5246f07b1d265f7178a2c0a82b81f39c24dc0';
-export const UCT_DECIMALS = 18;
+export const ZKLTC_DECIMALS = 18;
 
+/** Rail daemon identities on LitVM. The provider/evaluator workers announce
+ *  their EVM + Nostr addresses when they come online; until then env vars
+ *  (VITE_PROVIDER_*) fill them, with obvious placeholders otherwise. */
 export const DAEMONS = {
-  provider: { nametag: 'ussp_provider_main', pubkey: '031c237dda410a59686bd76b149e414fc212aaa5656319c9176ec5b15096e959aa' },
-  evaluator: { nametag: 'ussp_eval_main', pubkey: '0292d324844dffdb193ba42b9d27f75c8ad716f44c4c414e65c9886ebd194d064a' },
-  escrow: { nametag: 'ussp_escrow_main' },
+  provider: {
+    nametag: (import.meta.env.VITE_PROVIDER_NAME as string | undefined) ?? 'rail-provider',
+    evmAddress: ((import.meta.env.VITE_PROVIDER_EVM as string | undefined) ??
+      '0x0000000000000000000000000000000000000000') as `0x${string}`,
+    nostrPubkey: (import.meta.env.VITE_PROVIDER_NOSTR as string | undefined) ?? '',
+  },
+  evaluator: {
+    nametag: (import.meta.env.VITE_EVALUATOR_NAME as string | undefined) ?? 'rail-evaluator',
+    evmAddress: ((import.meta.env.VITE_EVALUATOR_EVM as string | undefined) ??
+      '0x0000000000000000000000000000000000000000') as `0x${string}`,
+    nostrPubkey: (import.meta.env.VITE_EVALUATOR_NOSTR as string | undefined) ?? '',
+  },
 } as const;
 
 export interface JobOption {
@@ -22,12 +34,13 @@ export interface JobOption {
   inputKind: 'csv' | 'lines' | 'text';
 }
 
+// Testnet-sane prices: the faucet hands out ~0.05 zkLTC.
 export const JOBS: JobOption[] = [
   {
     jobType: 'csv-normalize',
     name: 'CSV normalize',
-    priceBaseUnits: '500000000000000000',
-    priceUct: '0.5',
+    priceBaseUnits: '1000000000000000', // 0.001
+    priceUct: '0.001',
     description: 'Normalize CSV rows to canonical JSON records.',
     inputLabel: 'CSV input',
     inputPlaceholder: 'name,score\nalice,91\nbob,87',
@@ -36,8 +49,8 @@ export const JOBS: JobOption[] = [
   {
     jobType: 'merkle-root',
     name: 'Merkle root',
-    priceBaseUnits: '500000000000000000',
-    priceUct: '0.5',
+    priceBaseUnits: '1000000000000000', // 0.001
+    priceUct: '0.001',
     description: 'Compute the Merkle root of a list of strings.',
     inputLabel: 'Items — one per line',
     inputPlaceholder: 'alpha\nbeta\ngamma\ndelta',
@@ -46,8 +59,8 @@ export const JOBS: JobOption[] = [
   {
     jobType: 'hash-preimage',
     name: 'Hash preimage',
-    priceBaseUnits: '1000000000000000000',
-    priceUct: '1',
+    priceBaseUnits: '2000000000000000', // 0.002
+    priceUct: '0.002',
     description: 'Find a nonce such that SHA256(payload+nonce) meets the difficulty target.',
     inputLabel: 'Payload',
     inputPlaceholder: 'any string',
@@ -75,29 +88,34 @@ export function randomHex(size = 32): string {
 export const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 export interface WorkOrderBuild {
-  requestId: string;
-  amount: string;
-  lockMemo: string;
+  /** 0x-prefixed 32-byte request id — the escrow contract's lock key. */
+  requestId: `0x${string}`;
+  specHash: `0x${string}`;
+  amount: bigint;
+  deadlineUnix: number;
+  refundTimelockUnix: number;
+  /** NIP-17 DM payload sent to the provider after the lock confirms. */
   message: string;
 }
 
 /** Any on-chain agent a work order can be directed at. Defaults to the live
- *  rail daemon; a custom target (e.g. a browser-deployed agent) needs a
- *  worker running with that agent's keys to actually execute. */
+ *  rail daemon; a custom target needs a worker running with that agent's keys
+ *  to actually execute. */
 export interface ProviderTarget {
   nametag: string;
-  pubkey: string;
+  evmAddress: `0x${string}`;
+  nostrPubkey: string;
 }
 
 /** Build the exact work order the provider daemon expects. */
 export async function buildWorkOrder(opts: {
   job: JobOption;
   input: unknown;
-  clientNametag: string;
-  clientPubkey: string;
+  clientAddress: `0x${string}`;
+  clientNostrPubkey: string;
   provider?: ProviderTarget;
 }): Promise<WorkOrderBuild> {
-  const { job, input, clientNametag, clientPubkey } = opts;
+  const { job, input, clientAddress, clientNostrPubkey } = opts;
   const provider: ProviderTarget = opts.provider ?? DAEMONS.provider;
   const spec = {
     specHash: await sha256Hex(canonicalJson({ jobType: job.jobType, v: 1 })),
@@ -107,44 +125,47 @@ export async function buildWorkOrder(opts: {
   };
   const reqBase = {
     mode: 'directed',
-    clientPubkey,
-    clientNametag,
-    providerPubkey: provider.pubkey,
-    providerNametag: provider.nametag,
+    chainId: 4441,
+    escrow: ESCROW_ADDRESS,
+    clientAddress,
+    clientNostrPubkey,
+    providerAddress: provider.evmAddress,
+    providerNostrPubkey: provider.nostrPubkey,
     spec,
-    payment: { coinId: 'UCT', amount: job.priceBaseUnits },
-    evaluatorPubkey: DAEMONS.evaluator.pubkey,
-    evaluatorNametag: DAEMONS.evaluator.nametag,
+    payment: { symbol: 'zkLTC', amount: job.priceBaseUnits, decimals: ZKLTC_DECIMALS },
+    evaluatorAddress: DAEMONS.evaluator.evmAddress,
+    evaluatorNostrPubkey: DAEMONS.evaluator.nostrPubkey,
     evaluationMethod: 'auto',
     deadlineUnix: nowSeconds() + 3600,
     refundTimelockUnix: nowSeconds() + 1800,
-    attestationWindowUnix: nowSeconds() + 2400,
     salt: randomHex(32),
     createdAt: nowSeconds(),
   };
-  // Must match ussp-sdk computeRequestId field-for-field.
+  // JCS + SHA-256, same field discipline the daemons use server-side.
   const requestId = await sha256Hex(
     canonicalJson({
       mode: reqBase.mode,
-      clientPubkey: reqBase.clientPubkey,
-      providerPubkey: reqBase.providerPubkey,
+      chainId: reqBase.chainId,
+      escrow: reqBase.escrow,
+      clientAddress: reqBase.clientAddress,
+      providerAddress: reqBase.providerAddress,
       spec: reqBase.spec,
       payment: reqBase.payment,
-      evaluatorPubkey: reqBase.evaluatorPubkey,
+      evaluatorAddress: reqBase.evaluatorAddress,
       evaluationMethod: reqBase.evaluationMethod,
       deadlineUnix: reqBase.deadlineUnix,
       refundTimelockUnix: reqBase.refundTimelockUnix,
-      attestationWindowUnix: reqBase.attestationWindowUnix,
-      fallbackEvaluatorPubkey: undefined,
       salt: reqBase.salt,
       createdAt: reqBase.createdAt,
     }),
   );
   const request = { ...reqBase, requestId };
   return {
-    requestId,
-    amount: job.priceBaseUnits,
-    lockMemo: `ussp-lock:${requestId.slice(0, 8)}`,
+    requestId: `0x${requestId}`,
+    specHash: `0x${spec.specHash}`,
+    amount: BigInt(job.priceBaseUnits),
+    deadlineUnix: reqBase.deadlineUnix,
+    refundTimelockUnix: reqBase.refundTimelockUnix,
     message: JSON.stringify({ kind: 'ussp/service_request', data: { ...request, input } }),
   };
 }
