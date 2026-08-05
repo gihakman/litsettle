@@ -1,0 +1,9 @@
+name = "ussp-indexer"
+main = "src/worker.ts"
+compatibility_date = "2026-08-04"
+account_id = "0b09c686bb2e45ffdd5b7b667b095b0f"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ussp-reputation"
+database_id = "e0847f50-8af4-400c-9d61-b92f081ab5cc"

@@ -1,0 +1,306 @@
+/* ─────────────────────────────────────────────────────────────────────────
+   LitSettle · SETTLEMENT RAIL design system
+   Instrument-panel precision: ink, hairlines, one signal accent, mono data.
+   Fonts load once via index.html <link> (no @import round-trip here).
+   ───────────────────────────────────────────────────────────────────────── */
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #0a0c10;
+  --color-panel: #0e1218;
+  --color-raised: #12171f;
+  --color-line: #1d2530;
+  --color-line-strong: #2b3644;
+  --color-signal: #64BFD3;
+  --color-signal-dim: #1A616E;
+  --color-text: #e8edf2;
+  --color-dim: #8a97a5;
+  --color-faint: #55606d;
+  --color-ok: #34d399;
+  --color-bad: #fb7185;
+
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+html { scroll-behavior: smooth; }
+
+body {
+  background: var(--color-ink);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection { background: rgba(100, 191, 211, 0.25); }
+
+/* ── micro label: the instrument-panel voice ───────────────────────────────
+   dim, not faint: labels are content and must clear 4.5:1 on ink */
+.micro {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-dim);
+}
+.micro-signal { color: var(--color-signal); }
+
+/* ── instrument panel with corner ticks ──────────────────────────────────── */
+.panel {
+  position: relative;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+}
+.panel-ticks::before,
+.panel-ticks::after {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+.panel-ticks::before {
+  top: -1px; left: -1px;
+  border-top: 1px solid var(--color-signal-dim);
+  border-left: 1px solid var(--color-signal-dim);
+}
+.panel-ticks::after {
+  bottom: -1px; right: -1px;
+  border-bottom: 1px solid var(--color-signal-dim);
+  border-right: 1px solid var(--color-signal-dim);
+}
+.panel-hover { transition: border-color 0.18s ease, background 0.18s ease; }
+.panel-hover:hover { border-color: var(--color-line-strong); background: var(--color-raised); }
+
+/* ── buttons ─────────────────────────────────────────────────────────────── */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 12px 22px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  text-decoration: none;
+}
+.btn-signal {
+  background: var(--color-signal);
+  color: var(--color-ink);
+}
+.btn-signal:hover { background: #8AD4E5; }
+.btn-ghost {
+  background: transparent;
+  color: var(--color-dim);
+  border-color: var(--color-line);
+}
+.btn-ghost:hover { color: var(--color-text); border-color: var(--color-line-strong); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+
+/* ── chips / badges ──────────────────────────────────────────────────────── */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 3px 10px;
+  border: 1px solid var(--color-line);
+  color: var(--color-dim);
+  background: rgba(29, 37, 48, 0.35);
+}
+.chip-ok { color: var(--color-ok); border-color: rgba(52, 211, 153, 0.35); }
+.chip-bad { color: var(--color-bad); border-color: rgba(251, 113, 133, 0.35); }
+.chip-signal { color: var(--color-signal); border-color: rgba(100, 191, 211, 0.35); }
+
+/* ── tables ──────────────────────────────────────────────────────────────── */
+.rail-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.rail-table th {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-faint);
+  text-align: left;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-line);
+  background: rgba(29, 37, 48, 0.25);
+}
+.rail-table td {
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--color-line);
+  color: var(--color-text);
+}
+.rail-table tbody tr { transition: background 0.12s ease; }
+.rail-table tbody tr:hover { background: rgba(29, 37, 48, 0.3); }
+.rail-table tbody tr:last-child td { border-bottom: 0; }
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+/* ── inputs ──────────────────────────────────────────────────────────────── */
+.rail-input {
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  padding: 12px 16px;
+  width: 100%;
+  max-width: 440px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+.rail-input:focus { border-color: var(--color-signal-dim); }
+.rail-input::placeholder { color: var(--color-faint); }
+
+/* ── hairline dividers & layout ──────────────────────────────────────────── */
+.rule { border-color: var(--color-line); }
+.stat-row { display: flex; flex-wrap: wrap; }
+.stat-cell { padding: 18px 28px; border-left: 1px solid var(--color-line); }
+.stat-cell:first-child { border-left: 0; padding-left: 0; }
+
+/* ── page entrance (one quiet fade, no scatter) ──────────────────────────── */
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.page-in { animation: page-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+@keyframes blink { 50% { opacity: 0; } }
+.cursor-blink { animation: blink 1.1s steps(1) infinite; }
+
+/* skeleton shimmer */
+@keyframes rail-shimmer { to { background-position: -200% 0; } }
+.rail-skeleton {
+  min-height: 120px;
+  background: linear-gradient(100deg, var(--color-panel) 40%, var(--color-raised) 50%, var(--color-panel) 60%);
+  background-size: 200% 100%;
+  animation: rail-shimmer 1.5s infinite;
+  border: 1px solid var(--color-line);
+}
+
+a { color: var(--color-signal); text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* social links — instrument square buttons */
+.social-links { display: flex; align-items: center; gap: 6px; }
+.social-links a {
+  width: 30px; height: 30px; display: grid; place-items: center;
+  color: var(--color-faint); border: 1px solid var(--color-line);
+  transition: all 0.15s ease;
+}
+.social-links a:hover {
+  color: var(--color-signal); border-color: var(--color-signal-dim);
+  text-decoration: none;
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  color: var(--color-signal);
+  background: rgba(100, 191, 211, 0.08);
+  padding: 2px 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  html { scroll-behavior: auto; }
+}
+
+/* ── pixtuoid-style: pixel font + glass panels ─────────────────── */
+:root { --font-pixel: "VT323", "IBM Plex Mono", monospace; }
+.pixel-font { font-family: var(--font-pixel); letter-spacing: 0.02em; }
+
+/* floating semi-transparent panel over the office canvas — the office
+   stays the star, UI floats on it */
+.glass {
+  background: rgba(8, 10, 14, 0.55) !important;
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+/* room for the pinned settlement ticker at the viewport bottom */
+body { padding-bottom: 30px; }
+
+/* text floating directly over the office canvas stays readable */
+.over-office { text-shadow: 0 1px 8px rgba(4,6,10,0.9); }
+
+/* ── rail journey (landing protocol section) ──────────────────────────────
+   Scroll-scrubbed packet descent. CSS default = fully lit (no-JS safe);
+   JS adds .rj-armed, which dims stations until the packet reaches them. */
+.rj-root { position: relative; }
+.rj-line { position: absolute; width: 2px; left: 35px; background: var(--color-line); }
+.rj-fill {
+  position: absolute; inset: 0;
+  background: linear-gradient(180deg, var(--color-signal-dim), var(--color-signal));
+  transform: scaleY(0); transform-origin: top;
+}
+.rj-pack { position: absolute; top: 0; left: calc(50% - 7px); width: 14px; height: 14px; display: none; will-change: transform; }
+.rj-armed .rj-pack { display: block; }
+.rj-tail {
+  position: absolute; bottom: 100%; left: 6px; width: 2px; height: 56px;
+  background: linear-gradient(0deg, rgba(100, 191, 211, 0.5), transparent);
+}
+.rj-gem {
+  width: 14px; height: 14px; transform: rotate(45deg);
+  background: var(--color-signal);
+  box-shadow: 0 0 14px rgba(100, 191, 211, 0.8), 0 0 38px rgba(100, 191, 211, 0.4);
+  animation: rj-pulse 1.7s ease-in-out infinite;
+}
+@keyframes rj-pulse {
+  50% { box-shadow: 0 0 22px rgba(100, 191, 211, 1), 0 0 54px rgba(100, 191, 211, 0.55); }
+}
+.rj-station { display: grid; grid-template-columns: 72px 1fr; padding: 22px 0; }
+.rj-node {
+  justify-self: center; margin-top: 32px; width: 11px; height: 11px;
+  background: var(--color-line-strong); position: relative; z-index: 1;
+  transition: background 0.35s, box-shadow 0.35s;
+}
+.rj-card { background: var(--color-ink); border: 1px solid var(--color-line); padding: 24px 26px 26px; }
+.rj-armed .rj-card {
+  transform: translateX(8px);
+  transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.5s;
+}
+.rj-armed .rj-card-in { opacity: 0.38; transition: opacity 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
+.rj-armed .rj-station.rj-live .rj-card { transform: none; border-color: var(--color-signal-dim); }
+.rj-armed .rj-station.rj-live .rj-card-in { opacity: 1; }
+.rj-armed .rj-station.rj-live .rj-node { background: var(--color-signal); box-shadow: 0 0 12px rgba(100, 191, 211, 0.75); }
+.rj-receipt { position: relative; }
+.rj-receipt-row {
+  display: flex; justify-content: space-between; gap: 16px;
+  padding: 8px 0; border-top: 1px solid var(--color-line); font-size: 13px;
+}
+.rj-receipt-row .num { font-size: 12.5px; text-align: right; }
+.rj-stamp {
+  position: absolute; top: 18px; right: 20px;
+  padding: 6px 12px; border: 2px solid var(--color-signal);
+  outline: 1px solid rgba(100, 191, 211, 0.4); outline-offset: 3px;
+  color: var(--color-signal); font-family: var(--font-mono); font-size: 13px; font-weight: 600;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  transform: rotate(-8deg); box-shadow: 0 0 18px rgba(100, 191, 211, 0.3);
+}
+@media (max-width: 700px) {
+  .rj-line { left: 19px; }
+  .rj-station { grid-template-columns: 40px 1fr; }
+  .rj-stamp { position: static; display: inline-block; margin-top: 16px; }
+}
+
+/* quiet scroll-in for landing panels — JS adds .rv, observer adds .rv-in;
+   without JS the content is simply visible */
+.rv { opacity: 0; transform: translateY(18px); transition: opacity 0.8s cubic-bezier(0.16, 1, 0.3, 1), transform 0.8s cubic-bezier(0.16, 1, 0.3, 1); }
+.rv-in { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .rv { opacity: 1; transform: none; transition: none; }
+  .rj-gem { animation: none; }
+}

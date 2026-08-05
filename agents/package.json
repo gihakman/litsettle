@@ -1,0 +1,31 @@
+{
+  "name": "litsettle-agents",
+  "version": "0.1.0",
+  "description": "USSP+ agents: client, provider, evaluator, escrow, reputation indexer",
+  "type": "module",
+  "scripts": {
+    "demo": "tsx demo.ts",
+    "demo:bounty": "tsx bounty-demo.ts",
+    "indexer": "tsx reputation-indexer/index.ts",
+    "daemon:provider": "tsx daemons/provider-daemon.ts",
+    "daemon:evaluator": "tsx daemons/evaluator-daemon.ts",
+    "daemon:escrow": "tsx daemons/escrow-daemon.ts",
+    "sim:hire": "tsx daemons/hire-sim.ts",
+    "test": "node --import tsx --test reputation-indexer/store.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@unicitylabs/sphere-sdk": "0.13.0",
+    "litsettle-sdk": "file:../litsettle-sdk",
+    "ws": "^8.18.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.21.0",
+    "typescript": "~5.6.0"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "license": "MIT"
+}

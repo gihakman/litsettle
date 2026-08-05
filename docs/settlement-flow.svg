@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" role="img" aria-label="USSP+ settlement flow sequence diagram">
+  <defs>
+    <marker id="mC" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#22d3ee"/>
+    </marker>
+    <marker id="mG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#34d399"/>
+    </marker>
+    <style>
+      .lane   { font: 600 13px 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 2.5px; fill: #22d3ee; }
+      .step   { font: 13px 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #dbe2ea; }
+      .num    { fill: #22d3ee; font-weight: 600; }
+      .note   { font: 11px 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #8b94a3; }
+      .boxh   { font: 600 12.5px 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #22d3ee; }
+      .big    { font: 600 13.5px 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 3px; fill: #22d3ee; }
+      .dim    { fill: #67707d; }
+    </style>
+  </defs>
+
+  <!-- card -->
+  <rect width="1200" height="800" rx="14" fill="#0a0c10" stroke="#1d2530" stroke-width="1.5"/>
+
+  <!-- lane headers -->
+  <g text-anchor="middle">
+    <rect x="95"  y="30" width="150" height="36" rx="8" fill="#10151d" stroke="#22303f"/>
+    <rect x="370" y="30" width="180" height="36" rx="8" fill="#10151d" stroke="#22303f"/>
+    <rect x="660" y="30" width="180" height="36" rx="8" fill="#10151d" stroke="#22303f"/>
+    <rect x="945" y="30" width="170" height="36" rx="8" fill="#10151d" stroke="#22303f"/>
+    <text class="lane" x="170" y="53">PROVIDER</text>
+    <text class="lane" x="460" y="53">CLIENT AGENT</text>
+    <text class="lane" x="750" y="53">ESCROW AGENT</text>
+    <text class="lane" x="1030" y="53">EVALUATOR</text>
+  </g>
+
+  <!-- lifelines -->
+  <g stroke="#1d2530" stroke-width="1.5" stroke-dasharray="2 6">
+    <line x1="170" y1="78" x2="170" y2="618"/>
+    <line x1="460" y1="78" x2="460" y2="618"/>
+    <line x1="1030" y1="78" x2="1030" y2="618"/>
+  </g>
+  <!-- escrow lifeline extends into the indexer broadcast -->
+  <line x1="750" y1="78" x2="750" y2="618" stroke="#1d2530" stroke-width="1.5" stroke-dasharray="2 6"/>
+  <line x1="750" y1="618" x2="750" y2="652" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#mC)"/>
+  <text class="step" x="762" y="640"><tspan class="num">9 · SIGNED SETTLEMENT RECEIPT</tspan><tspan class="dim"> — broadcast</tspan></text>
+
+  <!-- 1 · service intent -->
+  <text class="step" x="313" y="106" text-anchor="middle"><tspan class="num">1 · SERVICE INTENT</tspan><tspan class="dim"> — Unicity market</tspan></text>
+  <line x1="178" y1="120" x2="448" y2="120" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#mC)"/>
+  <circle cx="178" cy="120" r="3" fill="#22d3ee"/>
+
+  <!-- 2 · mandate gate (client self-step) -->
+  <line x1="460" y1="179" x2="472" y2="179" stroke="#22d3ee" stroke-width="1.5"/>
+  <circle cx="460" cy="179" r="3" fill="#22d3ee"/>
+  <rect x="472" y="146" width="276" height="66" rx="8" fill="#0e1620" stroke="#155e75" stroke-width="1.2"/>
+  <text class="boxh" x="488" y="167">2 · MANDATE GATE</text>
+  <text class="note" x="488" y="185">deterministic policy — spend ≤ limit ·</text>
+  <text class="note" x="488" y="201">daily budget · evaluator whitelist</text>
+
+  <!-- 3 · lock payment -->
+  <text class="step" x="605" y="232" text-anchor="middle"><tspan fill="#34d399" font-weight="600">3 · LOCK PAYMENT</tspan><tspan class="dim"> — certified UCT state transition</tspan></text>
+  <line x1="468" y1="246" x2="738" y2="246" stroke="#34d399" stroke-width="1.5" marker-end="url(#mG)"/>
+  <circle cx="468" cy="246" r="3" fill="#34d399"/>
+
+  <!-- 4 · work order -->
+  <text class="step" x="313" y="286" text-anchor="middle"><tspan class="num">4 · WORK ORDER</tspan><tspan class="dim"> — encrypted NIP-17 DM</tspan></text>
+  <line x1="452" y1="300" x2="182" y2="300" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#mC)"/>
+  <circle cx="452" cy="300" r="3" fill="#22d3ee"/>
+
+  <!-- 5 · execute job (provider self-step) -->
+  <line x1="170" y1="332" x2="182" y2="332" stroke="#22d3ee" stroke-width="1.5"/>
+  <circle cx="170" cy="332" r="3" fill="#22d3ee"/>
+  <rect x="182" y="318" width="272" height="82" rx="8" fill="#0e1620" stroke="#155e75" stroke-width="1.2"/>
+  <text class="boxh" x="198" y="339">5 · EXECUTE JOB</text>
+  <text class="note" x="198" y="357">deterministic work → compact receipt</text>
+  <text class="note" x="198" y="374">{ spec_hash, steps_merkle_root,</text>
+  <text class="note" x="198" y="390">  output_hash }</text>
+
+  <!-- 6 · submission + receipt -->
+  <text class="step" x="600" y="426" text-anchor="middle"><tspan class="num">6 · SUBMISSION + RECEIPT</tspan><tspan class="dim"> — sent for verification</tspan></text>
+  <line x1="178" y1="440" x2="1018" y2="440" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#mC)"/>
+  <circle cx="178" cy="440" r="3" fill="#22d3ee"/>
+
+  <!-- re-execution (evaluator self-step, part of 6) -->
+  <line x1="1030" y1="476" x2="1018" y2="476" stroke="#22d3ee" stroke-width="1.5"/>
+  <circle cx="1030" cy="476" r="3" fill="#22d3ee"/>
+  <rect x="766" y="458" width="252" height="64" rx="8" fill="#0e1620" stroke="#155e75" stroke-width="1.2"/>
+  <text class="boxh" x="782" y="479">RE-EXECUTE</text>
+  <text class="note" x="782" y="497">re-run the job independently ·</text>
+  <text class="note" x="782" y="513">compare every hash</text>
+
+  <!-- 7 · signed attestation -->
+  <text class="step" x="890" y="544" text-anchor="middle"><tspan class="num">7 · SIGNED ATTESTATION</tspan><tspan class="dim"> — result verified</tspan></text>
+  <line x1="1022" y1="558" x2="762" y2="558" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#mC)"/>
+  <circle cx="1022" cy="558" r="3" fill="#22d3ee"/>
+
+  <!-- 8 · verify + release payment -->
+  <text class="step" x="460" y="598" text-anchor="middle"><tspan fill="#34d399" font-weight="600">8 · VERIFY SIGNATURE → RELEASE PAYMENT</tspan><tspan class="dim"> — certified UCT</tspan></text>
+  <line x1="742" y1="612" x2="182" y2="612" stroke="#34d399" stroke-width="1.5" marker-end="url(#mG)"/>
+  <circle cx="742" cy="612" r="3" fill="#34d399"/>
+
+  <!-- terminus: reputation indexer -->
+  <rect x="170" y="662" width="860" height="70" rx="10" fill="#0e1620" stroke="#22303f" stroke-width="1.2"/>
+  <text class="big" x="600" y="689" text-anchor="middle">REPUTATION INDEXER</text>
+  <text class="note" x="600" y="711" text-anchor="middle">verifies escrow signature → persists fact → serves REST — leaderboard · live feed · per-agent history</text>
+
+  <!-- dApp pill -->
+  <line x1="600" y1="732" x2="600" y2="754" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#mC)"/>
+  <rect x="505" y="758" width="190" height="32" rx="8" fill="#10151d" stroke="#22303f"/>
+  <text class="step" x="600" y="779" text-anchor="middle">REACT DAPP — ui/</text>
+</svg>

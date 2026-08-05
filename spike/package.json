@@ -1,0 +1,18 @@
+{
+  "name": "spike",
+  "version": "1.0.0",
+  "description": "M0 SDK spike",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "spike": "node verify-primitives.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@unicitylabs/sphere-sdk": "^0.13.0",
+    "ws": "^8.21.1"
+  }
+}

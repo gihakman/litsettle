@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.env
+.env.*
+*.local
+.DS_Store
+coverage/
+.cache/
+wrangler.toml.dev
+agents/agent-wallets/
+.claude/
+spike/spike-wallets/
