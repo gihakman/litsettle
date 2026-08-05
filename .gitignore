@@ -13,3 +13,4 @@ spike/spike-wallets/
 contracts/out/
 contracts/cache/
 contracts/broadcast/
+.internal/
